@@ -119,27 +119,40 @@ jobs:
       - name: Inject Kali Rolling Repositories & Pentesting Tools
         if: steps.check-kernel.outputs.should_skip != 'true'
         run: |
-          mkdir -p release_artifacts
-          RAW_IMG=
-          if [ -n "" ] && [ -f "" ]; then
-            KALI_NAME="kali-linux-orangepi4pro-6.18-arm64.img"
-            mv "" "orangepi-build/output/"
-            echo "Compressing  with xz..."
-            xz -T0 -9 -c "orangepi-build/output/" > "release_artifacts/.xz"
-            (cd release_artifacts && sha256sum ".xz" > ".xz.sha256")
+          mkdir -p release_artifacts/image release_artifacts/kernel-debs
+          mapfile -t RAW_IMAGES < <(find orangepi-build/output -type f \( -name '*.img' -o -name '*.img.xz' \) -print)
+          if [ "${#RAW_IMAGES[@]}" -ne 1 ]; then
+            echo "Expected exactly one SD image under orangepi-build/output; found ${#RAW_IMAGES[@]}"
+            find orangepi-build/output -type f -print
+            exit 1
           fi
+
+          IMAGE_NAME="kali-linux-orangepi4pro-6.18-arm64.img"
+          if [[ "${RAW_IMAGES[0]}" == *.img.xz ]]; then
+            cp -v "${RAW_IMAGES[0]}" "release_artifacts/image/${IMAGE_NAME}.xz"
+          else
+            xz -T0 -9 -c "${RAW_IMAGES[0]}" > "release_artifacts/image/${IMAGE_NAME}.xz"
+          fi
+          (cd release_artifacts/image && sha256sum "${IMAGE_NAME}.xz" > "${IMAGE_NAME}.xz.sha256")
 
           if [ -d "orangepi-build/output/debs" ]; then
-            find orangepi-build/output/debs/ -type f -name "*.deb" -exec cp -v {} release_artifacts/ \;
+            find orangepi-build/output/debs/ -type f -name "*.deb" -exec cp -v {} release_artifacts/kernel-debs/ \;
           fi
 
-          (cd release_artifacts && sha256sum * > SHA256SUMS 2>/dev/null || true)
-          ls -lh release_artifacts/
+          ls -lh release_artifacts/image/ release_artifacts/kernel-debs/
 
       - name: Upload Kali Image Artifact
         if: steps.check-kernel.outputs.should_skip != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: kali-linux-orangepi4pro-image
-          path: release_artifacts/*
+          path: release_artifacts/image/*
           if-no-files-found: error
+
+      - name: Upload Kernel DEB Artifacts
+        if: steps.check-kernel.outputs.should_skip != 'true' && hashFiles('release_artifacts/kernel-debs/*.deb') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: orangepi4pro-kernel-debs
+          path: release_artifacts/kernel-debs/*.deb
+          if-no-files-found: ignore
